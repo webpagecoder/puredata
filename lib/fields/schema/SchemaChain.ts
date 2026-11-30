@@ -3,10 +3,12 @@
 import { Utils } from '../../Utils.ts';
 import { FieldFactory } from '../FieldFactory.ts';
 import { ObjectChain, ObjectChainConfig, ObjectChainCtorParams } from '../object/ObjectChain.ts';
-import { SchemaProcessor } from './SchemaProcessor.ts';
-import { FieldNode } from '../FieldNode.ts';
+import { SchemaProcessor, SchemaProcessorCtorParams } from './SchemaProcessor.ts';
 import { NodeTree } from '../../NodeTree.ts';
+import { NodeTreeMixin } from '../../NodeTreeMixin.ts';
 import { Field } from '../Field.ts';
+import { NodeTreeInterface } from '../../NodeTreeInterface.ts';
+
 
 /** Object describing fields in a schema. */
 export type Schema = {
@@ -17,7 +19,6 @@ export type Schema = {
 export type SchemaChainConfig = ObjectChainConfig & {
     failFast: boolean;
     fieldFactory: FieldFactory;
-    fieldTree: NodeTree<Field>;
     stripExtraKeys: boolean;
 };
 
@@ -26,9 +27,11 @@ export type SchemaChainCtorParams = ObjectChainCtorParams<SchemaChainConfig> & {
     schema?: Schema;
 };
 
+class BoundSchemaChain extends ObjectChain<SchemaChainCtorParams> { }
+
 
 /** Field chain that validates an object against a nested schema. */
-class SchemaChain extends ObjectChain<SchemaChainCtorParams> {
+class SchemaChain extends NodeTreeMixin<Field, typeof BoundSchemaChain>(BoundSchemaChain) {
 
     /**
      * Creates a schema chain and converts schema entries to fields.
@@ -56,8 +59,7 @@ class SchemaChain extends ObjectChain<SchemaChainCtorParams> {
         config.failFast = failFast;
         config.fieldFactory = fieldFactory;
         config.stripExtraKeys = stripExtraKeys;
-        config.fieldTree = new NodeTree<Field>();
-        this._constructSchemaFields(config.fieldTree, schema);
+        this._constructSchemaFields(this as NodeTreeInterface<Field>, schema);
     }
 
     // ========================================
@@ -74,10 +76,10 @@ class SchemaChain extends ObjectChain<SchemaChainCtorParams> {
         const clone = super.clone(args);
         const { schema } = args;
         if (schema) {
-            this._constructSchemaFields(clone.config.fieldTree, schema);
+            this._constructSchemaFields(clone, schema);
         }
         else {
-            clone.config.fieldTree = Object.assign({}, this.config.fieldTree);//todo: get rid of this 
+            clone.children = Object.assign({}, this.children);//todo: get rid of this 
         }
         return clone;
     }
@@ -89,12 +91,11 @@ class SchemaChain extends ObjectChain<SchemaChainCtorParams> {
     /**
      * Creates the processor that compiles and validates this schema.
      *
+     * @param args Additional configuration for the created processor.
      * @returns Processor configured for this schema chain.
      */
-    public override createProcessor(): SchemaProcessor {
-        return new SchemaProcessor({
-            field: this,
-        });
+    public override createProcessor(args: Partial<SchemaProcessorCtorParams> = {}): SchemaProcessor {
+        return new SchemaProcessor(Object.assign({ field: this }, args));
     }
 
     // ========================================
@@ -107,7 +108,7 @@ class SchemaChain extends ObjectChain<SchemaChainCtorParams> {
      * @param fieldTree The parent schema to add the processed fields to.
      * @param schema Raw schema object to transform into chain fields.
      */
-    private _constructSchemaFields(fieldTree: NodeTree<Field>, schema: Schema): void {
+    private _constructSchemaFields(fieldTree: NodeTreeInterface<Field>, schema: Schema): void {
         for (const key of Object.keys(schema)) {
             const field = schema[key];
             if (Utils.isPlainObject(field)) {

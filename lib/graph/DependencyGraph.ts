@@ -2,11 +2,11 @@
 
 import { Node, NodeCallback } from './Node.ts';
 
-/** Data supplied to callbacks during a pub/sub execution. */
-export type PubSubContext = Record<string, unknown>;
+/** Data supplied to callbacks during a dependency execution. */
+export type DependencyGraphContext = Record<string, unknown>;
 
 /** Manages a dependency graph and executes its nodes in dependency order. */
-class PubSub {
+class DependencyGraph {
 
     /** Nodes indexed by key. */
     private _nodes: Map<unknown, Node>;
@@ -17,7 +17,7 @@ class PubSub {
     /** Cached traversal order, invalidated when the graph changes. */
     private _cachedExecutionOrder: Set<Node> | null;
 
-    /** Creates an empty pub/sub graph. */
+    /** Creates an empty dependency graph. */
     constructor() {
         this._nodes = new Map<unknown, Node>();
         this._roots = new Set<Node>();
@@ -73,28 +73,34 @@ class PubSub {
     /**
      * Links a publisher node to a subscriber node.
      *
-     * @param pubNode Node that must execute before the subscriber.
-     * @param subNode Dependent node to link.
+     * @param parent Node that must execute before the subscriber.
+     * @param child Dependent node to link.
      * @throws {@link Error} If the link would create a cycle.
      */
-    public linkNodes(pubNode: Node, subNode: Node): void {
-
-        let stack: Node[] = [...subNode.children];
-        while (stack.length) {
-            const nextStack: Node[] = [];
-            for (const node of stack) {
-                if (node === pubNode) {
-                    throw new Error(`Circular pub/sub detected: ${pubNode.key} -> ${subNode.key}`);
-                }
-                for (const child of node.children) {
-                    nextStack.push(child);
-                }
-            }
-            stack = nextStack;
+    public addDependency(parent: Node, child: Node): void {
+        if (parent === child) {
+            throw new Error(`Cannot link node to itself: ${parent.key}`);
         }
 
-        pubNode.children.add(subNode);
-        this._roots.delete(subNode);
+        let visited = new Set<Node>();
+        let queue: Node[] = [...child.children];
+        while (queue.length) {
+            const nextQueue: Node[] = [];
+            for (const childNode of queue) {
+                if (childNode === parent) {
+                    throw new Error(`Circular dependency detected: ${parent.key} -> ${child.key}`);
+                }
+                if (visited.has(childNode)) {
+                    continue;
+                }
+                visited.add(childNode);
+                nextQueue.push(...childNode.children);
+            }
+            queue = nextQueue;
+        }
+
+        parent.children.add(child);
+        this._roots.delete(child);
         this._cachedExecutionOrder = null;
     }
 
@@ -102,32 +108,42 @@ class PubSub {
      * Executes every node in dependency order.
      *
      * @param context Data passed to each node callback.
+     * @returns True if all nodes executed successfully, false otherwise.
      */
-    public execute(context: PubSubContext = {}): void {
+    public execute(context: DependencyGraphContext = {}): boolean {
 
         if (!this._cachedExecutionOrder) {
-            const executionOrder = new Set<Node>(this._roots);
-            let curLevelNodes: Node[] = [...this._roots];
-            while (curLevelNodes.length > 0) {
-                const nextLevel: Node[] = [];
-                for (const node of curLevelNodes) {
-                    for (const child of node.children) {
-                        executionOrder.delete(child);
-                        executionOrder.add(child);
-                        nextLevel.push(child);
+            // Kahn's algorithm: a node runs once all of its publishers have run.
+            const pending = new Map<Node, number>();
+            for (const node of this._nodes.values()) {
+                for (const child of node.children) {
+                    pending.set(child, (pending.get(child) || 0) + 1);
+                }
+            }
+
+            const executionOrder = new Set<Node>();
+            const queue: Node[] = [...this._roots];
+            for (let i = 0; i < queue.length; i++) {
+                const node = queue[i];
+                executionOrder.add(node);
+                for (const child of node.children) {
+                    const remaining = (pending.get(child) as number) - 1;
+                    pending.set(child, remaining);
+                    if (remaining === 0) {
+                        queue.push(child);
                     }
                 }
-                curLevelNodes = nextLevel;
             }
             this._cachedExecutionOrder = executionOrder;
         }
 
         for (const node of this._cachedExecutionOrder) {
-            if(!node.callback(context)) {
-                break;
+            if (!node.callback(context)) {
+                return false;
             }
         }
+        return true;
     }
 }
 
-export { PubSub };
+export { DependencyGraph };

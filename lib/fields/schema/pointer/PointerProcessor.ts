@@ -1,32 +1,63 @@
 'use strict';
 
-import { NodeChildMixin } from '../../../NodeChildMixin.ts';
+import { DependencyGraph } from '../../../graph/DependencyGraph.ts';
+import { NodeTree } from '../../../NodeTree.ts';
 import { Path } from '../../../Path.ts';
 import { ValueTracker } from '../../../tracker/ValueTracker.ts';
-import { Processor, ProcessorCompilationContext, ProcessorCtorParams, State } from '../../Processor.ts';
+import { Processor, ProcessorCtorParams, State } from '../../Processor.ts';
+import { SchemaChain } from '../SchemaChain.ts';
 import { SchemaProcessor } from '../SchemaProcessor.ts';
 import { PointerField } from './PointerField.ts';
 
-/** Compilation context containing the pointer's absolute schema path. */
-export type PointerProcessorCompilationContext = ProcessorCompilationContext & {
+export type PointerProcessorCtorParams = ProcessorCtorParams<PointerField> & {
     absolutePath: Path;
+    parent: NodeTree<Processor>;
+    schemaGraph: DependencyGraph;
 }
+
+// /** Compilation context containing the pointer's absolute schema path. */
+// export type PointerProcessorCompilationContext = ProcessorCompilationContext & {
+//     absolutePath: Path;
+// }
 
 class BoundPointerProcessor extends Processor<PointerField> {
     override process(tracker: ValueTracker, state: State): void { }
 }
 
 /** Resolves field pointers and processes recursive schema nesting. */
-class PointerProcessor extends NodeChildMixin(BoundPointerProcessor) {
+class PointerProcessor extends BoundPointerProcessor {
 
-    /** Referenced schema processor when the pointer represents a recursive nest. */
-    private _nestedSchemaProcessor: SchemaProcessor | null;
+    private _absolutePath: Path;
+    private _parent: NodeTree<Processor>;
+    private _processorPointer: Processor | null;
 
     /** Creates a pointer processor for a pointer field. */
-    public constructor(args: ProcessorCtorParams<PointerField>) {
+    public constructor(args: PointerProcessorCtorParams) {
         super(args);
-        this.parent = args.parent;
-        this._nestedSchemaProcessor = null;
+        const {
+            absolutePath = new Path('/'),
+            parent,
+            schemaGraph
+        } = args
+
+        this._absolutePath = absolutePath
+        this._parent = parent;
+        this._processorPointer = null;
+        const { fieldPath } = this.field.config;
+        const resolvedPath = absolutePath.parent().move(fieldPath);
+
+        if (fieldPath.isSelf) {
+            throw new Error('At key ' + this._absolutePath + ' - a field reference cannot point to itself');
+        }
+
+        if (resolvedPath.equals(this._absolutePath)) {
+            throw new Error('At key ' + this._absolutePath + ' - a field reference cannot point to itself');
+        }
+
+        // Add dependency to the schema graph
+        const parentNode = schemaGraph.getOrCreateNode(this._absolutePath.toString());
+        const childNode = schemaGraph.getOrCreateNode(resolvedPath.toString());
+        schemaGraph.addDependency(parentNode, childNode);
     }
 
     /**
@@ -36,50 +67,38 @@ class PointerProcessor extends NodeChildMixin(BoundPointerProcessor) {
      * @returns This processor for recursive nesting, or the resolved target processor.
      * @throws {@link Error} If the target path is invalid or cannot be resolved.
      */
-    public override compile(context: PointerProcessorCompilationContext): Processor {
-        const { absolutePath } = context;
-        const { fieldPath } = this.field.config;
+    public override compile(): Processor {
+        const { _absolutePath, _parent, field: { config: { fieldPath } } } = this;
 
-        const referencedProcessor = this.parent.resolvePath(fieldPath);
-        if (!referencedProcessor) {
-            throw new Error('At key ' + absolutePath + ' - unable to resolve referenced field path: ' + fieldPath);
-        }
-        if (referencedProcessor instanceof PointerProcessor) {
-            throw new Error('At key ' + absolutePath + ' - a field reference cannot point to another field reference: ' + fieldPath);
+        const referencedNode = _parent.resolvePath(fieldPath);
+
+        if(referencedNode instanceof PointerProcessor) {
+            throw new Error(
+                'At key ' +
+                _absolutePath +
+                ' - a field reference cannot point to another field reference: ' +
+                fieldPath
+            );
         }
 
-        const resolvedRefPath = absolutePath.parent().move(fieldPath);
-        const { separator } = absolutePath.delims;
-        const isNest = resolvedRefPath.isRoot
-            || (absolutePath.toString() + separator).startsWith(resolvedRefPath.toString() + separator);
+        if (!(referencedNode instanceof Processor)) {
+            throw new Error(
+                'At key ' +
+                _absolutePath +
+                ' - unable to resolve referenced field path: ' +
+                fieldPath
+            );
+        }
 
-        if (isNest) {
-            this._nestedSchemaProcessor = referencedProcessor as SchemaProcessor;
-            return this;
-        }
-        else {
-            return (referencedProcessor as Processor).field.createProcessor().compile(context);
-        }
+        this._processorPointer = referencedNode;
+        return this;
     }
 
-    // This processor will only be called for a nested schema
-    /** Processes a nested schema and enforces configured nesting-depth limits. */
     public override process(tracker: ValueTracker, state: State): void {
-        const { nestMinDepth, nestMaxDepth } = this.field.config;
-        const value = tracker.value;
-
-        if (value === undefined && nestMinDepth != null && tracker.nestDepth - 1 < nestMinDepth) {
-            tracker.nestRoot!.addError('object/nest/tooShallow', { minDepth: nestMinDepth, maxDepth: nestMaxDepth });
-        }
-        else if (value !== undefined) {
-            if (nestMaxDepth != null && tracker.nestDepth > nestMaxDepth) {
-                tracker.nestRoot!.addError('object/nest/tooDeep', { minDepth: nestMinDepth, maxDepth: nestMaxDepth });
-            }
-            else {
-                this._nestedSchemaProcessor!.process(tracker, state);
-            }
-        }
+        this._processorPointer!.process(tracker, state);
     }
+
 }
 
 export { PointerProcessor };
+

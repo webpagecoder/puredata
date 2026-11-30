@@ -4,6 +4,7 @@ import { ObjectHandler } from './ObjectHandler.ts';
 import { AnyChain, AnyChainConfig, AnyChainCtorParams } from '../any/AnyChain.ts';
 import { ObjectProcessor } from './ObjectProcessor.ts';
 import { GlobalConfig } from '../../GlobalConfig.ts';
+import { ProcessorCtorParams } from '../Processor.ts';
 
 /** Configuration options for object chains. */
 export type ObjectChainConfig = AnyChainConfig & {
@@ -57,12 +58,11 @@ class ObjectChain<P extends ObjectChainCtorParams = ObjectChainCtorParams> exten
     /** 
      * Creates the processor that handles this object chain. 
      * 
+     * @param args Additional configuration for the created processor.
      * @returns Processor configured for this object chain.
      */
-    public override createProcessor(): ObjectProcessor {
-        return new ObjectProcessor({
-            field: this,
-        });
+    public override createProcessor(args: Partial<ProcessorCtorParams> = {}): ObjectProcessor {
+        return new ObjectProcessor(Object.assign({ field: this }, args));
     }
 
 

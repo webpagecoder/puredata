@@ -1,6 +1,6 @@
 'use strict';
 
-import { NodeMixin } from "../NodeMixin.ts";
+import { NodeTreeMixin } from "../NodeTreeMixin.ts";
 import { Path } from "../Path.ts";
 import { ErrorData, ValueTracker } from "./ValueTracker.ts";
 
@@ -11,7 +11,7 @@ export type FlattenedErrors = Record<string, ErrorData[]>;
  *
  * Child collections are included only when they contain errors.
  */
-class ErrorCollection extends NodeMixin<ErrorCollection>(Object) {
+class ErrorCollection extends NodeTreeMixin<ErrorCollection>(Object) {
     /** Errors attached directly to the corresponding tracker. */
     private _ownErrorData: ErrorData[];
 

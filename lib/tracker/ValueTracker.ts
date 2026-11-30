@@ -3,7 +3,7 @@
 import { Path } from '../Path.ts';
 import { Utils } from '../Utils.ts';
 import { Field } from '../fields/Field.ts';
-import { NodeMixin } from '../NodeMixin.ts';
+import { NodeTreeMixin } from '../NodeTreeMixin.ts';
 import { ErrorCollection } from './ErrorCollection.ts';
 import { NodeTree } from '../NodeTree.ts';
 

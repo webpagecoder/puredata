@@ -1,31 +1,34 @@
 'use strict';
 
 import { Path } from '../../Path.ts';
-import { PubSub, PubSubContext } from '../../pub-sub/PubSub.ts';
+import { DependencyGraph, DependencyGraphContext } from '../../graph/DependencyGraph.ts';
 import { ValueTracker } from '../../tracker/ValueTracker.ts';
 import { Utils } from '../../Utils.ts';
 import { AnyChain } from '../any/AnyChain.ts';
 import { AnyProcessor, AnyProcessorCtorParams } from '../any/AnyProcessor.ts';
 import { ObjectProcessor } from '../object/ObjectProcessor.ts';
-import { Processor, ProcessorCompilationContext, State } from '../Processor.ts';
+import { Processor, ProcessorCompilationContext, ProcessorCtorParams, State } from '../Processor.ts';
 import { ConditionalProcessor } from './conditional/ConditionalProcessor.ts';
 import { PointerProcessor } from './pointer/PointerProcessor.ts';
 import { ReferenceField } from './reference/ReferenceField.ts';
 import { SchemaChain } from './SchemaChain.ts';
 import { Field } from '../Field.ts';
 import { NodeTree } from '../../NodeTree.ts';
+import { NodeChildMixin } from '../../NodeChildMixin.ts';
+import { NodeTreeMixin } from '../../NodeTreeMixin.ts';
 
 /** Schema entries mapped to their compiled processors. */
 export type CompiledSchema<P = Processor> = Record<string, P>;
 
 /** Constructor options for a schema processor. */
-export type SchemaProcessorCtorParams = AnyProcessorCtorParams<SchemaChain>;
+export type SchemaProcessorCtorParams = AnyProcessorCtorParams<SchemaChain> & {
+    absolutePath?: Path;
+    parent?: NodeTree<Processor> | null;
+    schemaGraph?: DependencyGraph;
+}
 
 /** Context used while compiling schema processors. */
-export type SchemaCompilationContext = ProcessorCompilationContext & {
-    // parent?: SchemaProcessor;
-    absolutePath?: Path;
-};
+export type SchemaCompilationContext = ProcessorCompilationContext;
 
 /** Deferred processing entry for a child processor. */
 export type DeferredProcessorContext = [
@@ -35,7 +38,7 @@ export type DeferredProcessorContext = [
 ];
 
 /** Data shared by callbacks that resolve schema references. */
-export type ReferenceResolverContext = PubSubContext & {
+export type ReferenceResolverContext = DependencyGraphContext & {
     deferredReferences: DeferredProcessorContext[];
     rootTracker: ValueTracker;
     failFast: boolean;
@@ -51,13 +54,14 @@ export type DeferredProcessorCollection = {
 class BoundObjectProcessor extends ObjectProcessor<SchemaChain> { }
 
 /** Compiles and runs processors for a nested schema, references, and conditions. */
-class SchemaProcessor extends BoundObjectProcessor {
+class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
 
-
-    /** Resolver used to execute referenced fields in dependency order. */
-    private _referenceResolver: PubSub;
-    private _fullTree: NodeTree<Processor>;
+    private _absolutePath: Path;
+    private _processorTree: NodeTree<Processor>;
     private _deferredProcessors: Processor[];
+    private _referenceResolver: DependencyGraph;
+    private _schemaGraph: DependencyGraph;
+
 
     /** Creates a schema processor and builds its child processor tree. */
     constructor(args: SchemaProcessorCtorParams) {
@@ -65,27 +69,56 @@ class SchemaProcessor extends BoundObjectProcessor {
 
         const {
             field,
+            absolutePath = new Path('/'),
+            parent = null,
+            schemaGraph = new DependencyGraph()
         } = args;
 
-        this._fullTree = new NodeTree<Processor>();
+        this._absolutePath = absolutePath;
+
+        const processorTree = new NodeTree<Processor>();
+        processorTree.parent = parent;
+        processorTree.path = absolutePath;
+        this._processorTree = processorTree;
+
         this._deferredProcessors = [];
-        this._referenceResolver = new PubSub();
-        this._constructSchemaProcessors(this._fullTree, field.config.fieldTree);
+        this._referenceResolver = new DependencyGraph();
+        this._schemaGraph = schemaGraph;
+
+        // Create processor tree and any sub-schemas
+        this._constructChildProcessors(this._processorTree, field.config.fieldTree, this._absolutePath);
+        console.log();
     }
 
-    private _constructSchemaProcessors(processorTree: NodeTree<Processor>, fieldTree: NodeTree<Field>): void {
-        for (const key of Object.keys(fieldTree.children)) {
-            const field = fieldTree.children[key];
+    private _constructChildProcessors(
+        processorNode: NodeTree<Processor>,
+        fieldNode: NodeTree<Field>,
+        absolutePath: Path
+    ): void {
+
+        const { _schemaGraph } = this;
+        const parentNode = _schemaGraph.getOrCreateNode(absolutePath.toString());
+        const { children } = fieldNode;
+
+        for (const key of Object.keys(children)) {
+            const field = children[key];
+            const childPath = absolutePath.addSegment(key);
+            const childNode = _schemaGraph.getOrCreateNode(childPath.toString());
+
+            _schemaGraph.addDependency(parentNode, childNode);
+
             if (field instanceof NodeTree) {
                 const nestedSchema = new NodeTree<Processor>();
-                processorTree.setChild(key, nestedSchema);
-                this._constructSchemaProcessors(nestedSchema, field);
+                processorNode.setChild(key, nestedSchema);
+                this._constructChildProcessors(nestedSchema, field, childPath);
             }
             else {
-                processorTree.setChild(key, field.createProcessor({
+                processorNode.setChild(key, field.createProcessor({
                     field,
-                    parent: this,
-                }));
+                    absolutePath: childPath,
+                    parent: processorNode,
+                    schemaGraph: _schemaGraph,
+                } as ProcessorCtorParams));
             }
         }
     }
@@ -108,7 +141,7 @@ class SchemaProcessor extends BoundObjectProcessor {
         };
 
         // Sort and compile all diff types of processors in tree
-        this._compileChildProcessors(this._fullTree, context, deferredProcessors);
+        this._compileChildProcessors(this._processorTree, context, deferredProcessors);
 
         //Register all the deferred processors in order
         this._deferredProcessors = [
@@ -126,7 +159,11 @@ class SchemaProcessor extends BoundObjectProcessor {
         context: SchemaCompilationContext,
         deferredProcessors: DeferredProcessorCollection
     ): void {
-        const { absolutePath = new Path('/') } = context;
+    
+        const {
+            absolutePath = new Path('/')
+        } = context;
+
         const {
             references,
             subSchemas,
@@ -198,7 +235,7 @@ class SchemaProcessor extends BoundObjectProcessor {
                         for (const reference of referenceSet) {
                             const absolutePublisherPathStr = childAbsolutePath.parent().move(reference.config.path).toString();
                             const pubNode = _referenceResolver.getOrCreateNode(absolutePublisherPathStr);
-                            _referenceResolver.linkNodes(pubNode, subNode);
+                            _referenceResolver.addDependency(pubNode, subNode);
                         }
                     }
                 }
@@ -264,7 +301,7 @@ class SchemaProcessor extends BoundObjectProcessor {
 
         super.preProcess(tracker);
         if (this.field.config.stripExtraKeys) {
-            const strippedValue = this._stripExtraKeys(this._fullTree, tracker.value);
+            const strippedValue = this._stripExtraKeys(this._processorTree, tracker.value);
             tracker.setValue(strippedValue);
         }
 
@@ -332,9 +369,10 @@ class SchemaProcessor extends BoundObjectProcessor {
 
         // Process the tree and capture any deferred processors and their trackers
         const deferredTrackers = new Map<Processor, ValueTracker>();
-        this._processTree(this._fullTree, tracker, deferredTrackers);
+        this._processTree(this._processorTree, tracker, deferredTrackers);
 
-        this._referenceResolver.execute({
+        // todo: use result here for failFast
+        const result = this._referenceResolver.execute({
             // deferredReferences,
             rootTracker: tracker,
             failFast
@@ -378,7 +416,7 @@ class SchemaProcessor extends BoundObjectProcessor {
         //         }
         //     }
 
-        
+
 
 
     }

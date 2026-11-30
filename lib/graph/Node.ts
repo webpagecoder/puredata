@@ -1,9 +1,9 @@
 'use strict';
 
-import { PubSubContext } from './PubSub.ts';
+import { DependencyGraphContext } from './DependencyGraph.ts';
 
 /** Callback invoked when a pub/sub node is executed. */
-export type NodeCallback = (context?: PubSubContext) => boolean;
+export type NodeCallback = (context?: DependencyGraphContext) => boolean;
 
 /** A node in a pub/sub dependency graph. */
 class Node {
@@ -23,7 +23,7 @@ class Node {
      * @param key Identifier for the node.
      * @param callback Function invoked when the node executes.
      */
-    public constructor(key: unknown, callback: NodeCallback = (_context?: PubSubContext) => true) {
+    public constructor(key: unknown, callback: NodeCallback = (_context?: DependencyGraphContext) => true) {
         this._key = key;
         this._callback = callback;
         this._children = new Set<Node>();

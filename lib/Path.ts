@@ -59,10 +59,13 @@ class Path {
                 continue;
             }
             else if (part === up) {
-                if (keys.length && keys[keys.length - 1] !== up) {
+                if (keys.length > 0) {
                     keys.pop();
                 }
-                else if (!isAbsolute) {
+                else if (isAbsolute) {
+                    throw new Error(pathString + ' - cannot traverse above root with absolute path');
+                }
+                else {
                     upCount++;
                 }
             }
@@ -74,7 +77,7 @@ class Path {
         this._isAbsolute = isAbsolute;
         this._keys = keys;
         this._upCount = upCount;
-        
+
         this._string = this.toString();
     }
 

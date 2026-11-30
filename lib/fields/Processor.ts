@@ -11,7 +11,7 @@ import { ReferenceProcessor } from './schema/reference/ReferenceProcessor.ts';
 /** Constructor options shared by field processors. */
 export type ProcessorCtorParams<F extends Field = Field> = {
     field: F;
-    parent: Processor;
+    [key: string]: unknown;
 };
 
 /** State shared between processor steps, when needed. */
@@ -52,7 +52,7 @@ abstract class Processor<F extends Field = Field> {
     }
 
     /** Compiles this processor; subclasses may prepare state for execution. */
-    public compile(context?: ProcessorCompilationContext): Processor {
+    public compile(): Processor {
         return this;
     }
 

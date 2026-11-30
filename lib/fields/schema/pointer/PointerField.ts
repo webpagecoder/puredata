@@ -2,7 +2,7 @@
 
 import { Path } from '../../../Path.ts';
 import { Field, FieldCtorParams, FieldConfig } from '../../Field.ts';
-import { PointerProcessor, PointerProcessorCtorParams } from './PointerProcessor.ts';
+import { PointerProcessor } from './PointerProcessor.ts';
 
 /** Configuration for a pointer to another field in a schema. */
 export type PointerFieldProps = FieldConfig & {

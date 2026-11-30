@@ -122,10 +122,11 @@ abstract class Field<P extends FieldCtorParams = FieldCtorParams> {
      *
      * Subclasses must provide an implementation.
      *
+     * @param args Additional configuration for the created processor.
      * @returns The processor for this field.
      * @throws {@link Error} If the subclass does not implement this method.
      */
-    public createProcessor(args: ProcessorCtorParams<this>): Processor {
+    public createProcessor(args: Partial<ProcessorCtorParams> = {}): Processor {
         throw new Error('createProcessor() must be implemented in subclass');
     }
 

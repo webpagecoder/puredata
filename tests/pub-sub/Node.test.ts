@@ -1,6 +1,6 @@
 'use strict';
 
-import { Node } from '../../lib/pub-sub/Node.ts';
+import { Node } from '../../lib/graph/Node.ts';
 
 describe('Node', () => {
     it('stores key and starts with no children', () => {

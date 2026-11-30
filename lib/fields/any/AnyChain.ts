@@ -3,7 +3,7 @@
 import { AnyHandler } from './AnyHandler.ts';
 import { HandlerResult } from '../HandlerResult.ts';
 import { Field, FieldConfig } from '../Field.ts';
-import { AnyProcessor } from './AnyProcessor.ts';
+import { AnyProcessor, AnyProcessorCtorParams } from './AnyProcessor.ts';
 
 /**
  * Function and argument source stored for one chain step.
@@ -88,12 +88,11 @@ class AnyChain<P extends AnyChainCtorParams = AnyChainCtorParams> extends Field<
     /**
      * Creates the processor that executes this chain.
      *
+     * @param args Additional configuration for the created processor.
      * @returns Processor configured for this chain.
      */
-    public override createProcessor(): AnyProcessor {
-        return new AnyProcessor({
-            field: this,
-        });
+    public override createProcessor(args: Partial<AnyProcessorCtorParams> = {}): AnyProcessor {
+        return new AnyProcessor(Object.assign({ field: this }, args));
     }
 
     /**
