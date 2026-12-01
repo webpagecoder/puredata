@@ -262,7 +262,7 @@ class Utils {
      * @param value The value to check.
      * @returns True if the value is a plain object, false otherwise.
      */
-    public static isPlainObject(value: unknown): boolean {
+    public static isPlainObject(value: unknown): value is Record<string, unknown> {
         if (value === null || typeof value !== 'object') {
             return false;
         }

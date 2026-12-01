@@ -59,8 +59,31 @@ class SchemaChain extends NodeTreeMixin<Field, typeof BoundSchemaChain>(BoundSch
         config.failFast = failFast;
         config.fieldFactory = fieldFactory;
         config.stripExtraKeys = stripExtraKeys;
-        this._constructSchemaFields(this as NodeTreeInterface<Field>, schema);
+        this._constructSchemaFields(schema);
     }
+
+
+    /**
+     * Converts each schema entry into a field or nested schema chain.
+     *
+     * @param parentField The parent schema to add the processed fields to.
+     * @param schema Raw schema object to transform into chain fields.
+     */
+    private _constructSchemaFields(schema: Schema, parentField: NodeTreeInterface<Field> = this): void {
+        for (const key of Object.keys(schema)) {
+            const field = schema[key];
+            if (Utils.isPlainObject(field)) {
+                const subSchemaFields = new NodeTree<Field>();
+                parentField.setChild(key, subSchemaFields);
+                this._constructSchemaFields(field, subSchemaFields);
+            }
+            else {
+                const coercedField = this.config.fieldFactory.coerce(field);
+                parentField.setChild(key, coercedField);
+            }
+        }
+    }
+
 
     // ========================================
     // Cloning
@@ -96,32 +119,6 @@ class SchemaChain extends NodeTreeMixin<Field, typeof BoundSchemaChain>(BoundSch
      */
     public override createProcessor(args: Partial<SchemaProcessorCtorParams> = {}): SchemaProcessor {
         return new SchemaProcessor(Object.assign({ field: this }, args));
-    }
-
-    // ========================================
-    // Schema processing
-    // ========================================
-
-    /**
-     * Converts each schema entry into a field or nested schema chain.
-     *
-     * @param fieldTree The parent schema to add the processed fields to.
-     * @param schema Raw schema object to transform into chain fields.
-     */
-    private _constructSchemaFields(fieldTree: NodeTreeInterface<Field>, schema: Schema): void {
-        for (const key of Object.keys(schema)) {
-            const field = schema[key];
-            if (Utils.isPlainObject(field)) {
-                const nestedFields = new NodeTree<Field>();
-                fieldTree.setChild(key, nestedFields);
-                this._constructSchemaFields(nestedFields, field as Schema);
-            }
-            else {
-                const coercedField = this.config.fieldFactory.coerce(field);
-
-                fieldTree.setChild(key, coercedField);
-            }
-        }
     }
 
     // ========================================

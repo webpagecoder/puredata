@@ -47,9 +47,6 @@ class ValueTracker extends NodeTree<ValueTracker> {
     /** Validation errors attached directly to this tracker. */
     public ownErrors: ErrorData[];
 
-    /** Path identifying this tracker's value. */
-    public path: Path;
-
     /** Parent tracker, if this tracker is a child. */
     declare parent: ValueTracker;
 
@@ -84,7 +81,6 @@ class ValueTracker extends NodeTree<ValueTracker> {
      */
     public createChild(field: Field, key: string, value?: unknown): ValueTracker {
         const child = new ValueTracker(field);
-        child.path = this.path.addSegment(key);
         child.setValue(value);
         this.setChild(key, child);
         return child;

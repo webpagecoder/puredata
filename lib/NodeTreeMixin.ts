@@ -9,7 +9,7 @@ type Constructor<T = any> = new (...args: any[]) => T;
 
 export const NodeTreeMixin = <TChild = unknown, TBase extends Constructor = Constructor>(
     BaseClass: TBase
-): new (...args: ConstructorParameters<TBase>) => InstanceType<TBase> & NodeTreeInterface<TChild> => {
+): (new (...args: ConstructorParameters<TBase>) => InstanceType<TBase> & NodeTreeInterface<TChild>) => {
 
     return class NodeTreeMixinClass extends BaseClass implements NodeTreeInterface<TChild> {
         /** Parent node; a root node refers to itself. */

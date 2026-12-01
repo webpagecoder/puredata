@@ -10,7 +10,7 @@ import { PointerField } from './PointerField.ts';
 export type PointerProcessorCtorParams = ProcessorCtorParams<PointerField> & {
     absolutePath: Path;
     parent: SchemaProcessor;
-    schemaGraph: DependencyGraph;
+    processorPointerGraph: DependencyGraph;
 }
 
 // /** Compilation context containing the pointer's absolute schema path. */
@@ -35,12 +35,12 @@ class PointerProcessor extends BoundPointerProcessor {
     /** Creates a pointer processor for a pointer field. */
     public constructor(args: PointerProcessorCtorParams) {
         super(args);
-        const { absolutePath, parent, schemaGraph, } = args
+        const { absolutePath, parent, processorPointerGraph, } = args
         
         this._absolutePath = absolutePath
         this._parent = parent;
         this._nestedSchemaProcessor = null;
-        // this._schemaGraph = schemaGraph;
+        // this._processorPointerGraph = processorPointerGraph;
 
         const { fieldPath } = this.field.config;
         const resolvedPath = absolutePath.parent().move(fieldPath);
@@ -54,9 +54,9 @@ class PointerProcessor extends BoundPointerProcessor {
         }
 
         // Add dependency to the schema graph
-        const parentNode = schemaGraph.getOrCreateNode(this._absolutePath.toString());
-        const childNode = schemaGraph.getOrCreateNode(resolvedPath.toString());
-        schemaGraph.addDependency(parentNode, childNode);
+        const parentNode = processorPointerGraph.getOrCreateNode(this._absolutePath.toString());
+        const childNode = processorPointerGraph.getOrCreateNode(resolvedPath.toString());
+        processorPointerGraph.addDependency(parentNode, childNode);
     }
 
     /**

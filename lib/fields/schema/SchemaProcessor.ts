@@ -16,6 +16,7 @@ import { Field } from '../Field.ts';
 import { NodeTree } from '../../NodeTree.ts';
 import { NodeChildMixin } from '../../NodeChildMixin.ts';
 import { NodeTreeMixin } from '../../NodeTreeMixin.ts';
+import { NodeTreeInterface } from '../../NodeTreeInterface.ts';
 
 /** Schema entries mapped to their compiled processors. */
 export type CompiledSchema<P = Processor> = Record<string, P>;
@@ -24,7 +25,7 @@ export type CompiledSchema<P = Processor> = Record<string, P>;
 export type SchemaProcessorCtorParams = AnyProcessorCtorParams<SchemaChain> & {
     absolutePath?: Path;
     parent?: NodeTree<Processor> | null;
-    schemaGraph?: DependencyGraph;
+    processorPointerGraph?: DependencyGraph;
 }
 
 /** Context used while compiling schema processors. */
@@ -54,13 +55,13 @@ export type DeferredProcessorCollection = {
 class BoundObjectProcessor extends ObjectProcessor<SchemaChain> { }
 
 /** Compiles and runs processors for a nested schema, references, and conditions. */
-class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
+class SchemaProcessor extends NodeTreeMixin<Processor, typeof BoundObjectProcessor>(BoundObjectProcessor) {
 
     private _absolutePath: Path;
     private _processorTree: NodeTree<Processor>;
     private _deferredProcessors: Processor[];
-    private _referenceResolver: DependencyGraph;
-    private _schemaGraph: DependencyGraph;
+    private _processorExecutionGraph: DependencyGraph;
+    private _processorPointerGraph: DependencyGraph;
 
 
     /** Creates a schema processor and builds its child processor tree. */
@@ -71,7 +72,7 @@ class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
             field,
             absolutePath = new Path('/'),
             parent = null,
-            schemaGraph = new DependencyGraph()
+            processorPointerGraph = new DependencyGraph()
         } = args;
 
         this._absolutePath = absolutePath;
@@ -82,43 +83,50 @@ class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
         this._processorTree = processorTree;
 
         this._deferredProcessors = [];
-        this._referenceResolver = new DependencyGraph();
-        this._schemaGraph = schemaGraph;
+        this._processorExecutionGraph = new DependencyGraph();
+        this._processorPointerGraph = processorPointerGraph;
 
         // Create processor tree and any sub-schemas
-        this._constructChildProcessors(this._processorTree, field.config.fieldTree, this._absolutePath);
+        this._constructChildProcessors(this, field, this._absolutePath);
         console.log();
     }
 
     private _constructChildProcessors(
-        processorNode: NodeTree<Processor>,
-        fieldNode: NodeTree<Field>,
+        parentProcessor: NodeTreeInterface<Processor>,
+        parentField: NodeTreeInterface<Field>,
         absolutePath: Path
     ): void {
 
-        const { _schemaGraph } = this;
-        const parentNode = _schemaGraph.getOrCreateNode(absolutePath.toString());
-        const { children } = fieldNode;
+        const { _processorPointerGraph: _processorPointerGraph } = this;
+        const parentNode = _processorPointerGraph.getOrCreateNode(absolutePath.toString());
+        const { children } = parentField;
 
         for (const key of Object.keys(children)) {
             const field = children[key];
             const childPath = absolutePath.addSegment(key);
-            const childNode = _schemaGraph.getOrCreateNode(childPath.toString());
 
-            _schemaGraph.addDependency(parentNode, childNode);
+            // Add graph node to track for circular connections
+            _processorPointerGraph.addDependency(
+                parentNode,
+                _processorPointerGraph.getOrCreateNode(childPath.toString())
+            );
 
             if (field instanceof NodeTree) {
                 const nestedSchema = new NodeTree<Processor>();
-                processorNode.setChild(key, nestedSchema);
+                parentProcessor.setChild(key, nestedSchema);
                 this._constructChildProcessors(nestedSchema, field, childPath);
+
             }
-            else {
-                processorNode.setChild(key, field.createProcessor({
+            else if (field instanceof Field) {
+                parentProcessor.setChild(key, field.createProcessor({
                     field,
                     absolutePath: childPath,
-                    parent: processorNode,
-                    schemaGraph: _schemaGraph,
-                } as ProcessorCtorParams));
+                    parent: parentProcessor,
+                    processorPointerGraph: _processorPointerGraph,
+                }));
+            }
+            else {
+                //todo: handle plain stuff
             }
         }
     }
@@ -159,7 +167,7 @@ class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
         context: SchemaCompilationContext,
         deferredProcessors: DeferredProcessorCollection
     ): void {
-    
+
         const {
             absolutePath = new Path('/')
         } = context;
@@ -203,9 +211,9 @@ class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
                         references.push(finalProcessor);
                         finalProcessor.defer();
 
-                        const { _referenceResolver } = this;
+                        const { _processorExecutionGraph } = this;
                         const subNodeId = childAbsolutePath.toString();
-                        const subNode = _referenceResolver.getOrCreateNode(subNodeId);
+                        const subNode = _processorExecutionGraph.getOrCreateNode(subNodeId);
 
                         subNode.setCallback((context): boolean => {
                             const {
@@ -234,8 +242,8 @@ class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
 
                         for (const reference of referenceSet) {
                             const absolutePublisherPathStr = childAbsolutePath.parent().move(reference.config.path).toString();
-                            const pubNode = _referenceResolver.getOrCreateNode(absolutePublisherPathStr);
-                            _referenceResolver.addDependency(pubNode, subNode);
+                            const pubNode = _processorExecutionGraph.getOrCreateNode(absolutePublisherPathStr);
+                            _processorExecutionGraph.addDependency(pubNode, subNode);
                         }
                     }
                 }
@@ -372,7 +380,7 @@ class SchemaProcessor extends NodeTreeMixin(BoundObjectProcessor) {
         this._processTree(this._processorTree, tracker, deferredTrackers);
 
         // todo: use result here for failFast
-        const result = this._referenceResolver.execute({
+        const result = this._processorExecutionGraph.execute({
             // deferredReferences,
             rootTracker: tracker,
             failFast

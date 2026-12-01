@@ -12,7 +12,7 @@ import { PointerField } from './PointerField.ts';
 export type PointerProcessorCtorParams = ProcessorCtorParams<PointerField> & {
     absolutePath: Path;
     parent: NodeTree<Processor>;
-    schemaGraph: DependencyGraph;
+    processorPointerGraph: DependencyGraph;
 }
 
 // /** Compilation context containing the pointer's absolute schema path. */
@@ -37,7 +37,7 @@ class PointerProcessor extends BoundPointerProcessor {
         const {
             absolutePath = new Path('/'),
             parent,
-            schemaGraph
+            processorPointerGraph
         } = args
 
         this._absolutePath = absolutePath
@@ -55,9 +55,10 @@ class PointerProcessor extends BoundPointerProcessor {
         }
 
         // Add dependency to the schema graph
-        const parentNode = schemaGraph.getOrCreateNode(this._absolutePath.toString());
-        const childNode = schemaGraph.getOrCreateNode(resolvedPath.toString());
-        schemaGraph.addDependency(parentNode, childNode);
+        processorPointerGraph.addDependency(
+            processorPointerGraph.getOrCreateNode(this._absolutePath.toString()),
+            processorPointerGraph.getOrCreateNode(resolvedPath.toString())
+        );
     }
 
     /**
@@ -72,7 +73,7 @@ class PointerProcessor extends BoundPointerProcessor {
 
         const referencedNode = _parent.resolvePath(fieldPath);
 
-        if(referencedNode instanceof PointerProcessor) {
+        if (referencedNode instanceof PointerProcessor) {
             throw new Error(
                 'At key ' +
                 _absolutePath +
