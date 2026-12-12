@@ -132,7 +132,7 @@ class Path {
     }
 
     /** Creates a path with the supplied segment appended. */
-    public addSegment(key: string): Path {
+    public appendSegment(key: string): Path {
         return new Path(this.toString() + this.delims.separator + key, this.delims);
     }
 
@@ -184,8 +184,9 @@ class Path {
     }
 
     /** Formats this path with normalized `/`, `.`, and `..` delimiters. */
-    public toNormalizedString(): string {
-        return this.toString({ self: '.', separator: '/', up: '..' });
+    //todo: update docs here
+    public toNormalizedString(addTerminatingSlash = true): string {
+        return this.toString({ self: '.', separator: '/', up: '..' }) + (addTerminatingSlash ? '/' : '');
     }
 
 }

@@ -12,7 +12,7 @@ describe('ValueTracker', () => {
         expect(tracker.field).toBe(field);
         expect(tracker.nestDepth).toBe(0);
         expect(tracker.nestRoot).toBeNull();
-        expect(tracker.path.toString()).toBe('/');
+        expect(tracker._path.toString()).toBe('/');
         expect(tracker.rawValue).toBe(42);
         expect(tracker.value).toBe(42);
         expect(tracker.pass).toBe(true);
@@ -25,7 +25,7 @@ describe('ValueTracker', () => {
 
         expect(root.children.child).toBe(child);
         expect(child.field).toBe(childField);
-        expect(child.path.toString()).toBe('/child');
+        expect(child._path.toString()).toBe('/child');
         expect(child.rawValue).toBe('x');
         expect(child.value).toBe('x');
     });
@@ -70,7 +70,7 @@ describe('ValueTracker', () => {
     it('addError records formatted metadata and supports array argument formatting', () => {
         const field = new AnyChain().label('Payload');
         const tracker = new ValueTracker(field, 'x');
-        tracker.path = tracker.path.addSegment('item');
+        tracker._path = tracker._path.appendSegment('item');
 
         tracker.addError('any/anyOf', { allowedValues: ['a', 'b', 'c'] });
 
@@ -134,7 +134,7 @@ describe('ValueTracker', () => {
         const clone = root.cloneWithoutErrors();
 
         expect(clone).not.toBe(root);
-        expect(clone.path).toBe(root.path);
+        expect(clone._path).toBe(root._path);
         expect(clone.field).toBe(root.field);
         expect(clone.nestDepth).toBe(2);
         expect(clone.nestRoot).toBe(root);

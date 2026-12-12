@@ -4,10 +4,10 @@ import { Utils } from '../../Utils.ts';
 import { FieldFactory } from '../FieldFactory.ts';
 import { ObjectChain, ObjectChainConfig, ObjectChainCtorParams } from '../object/ObjectChain.ts';
 import { SchemaProcessor, SchemaProcessorCtorParams } from './SchemaProcessor.ts';
-import { NodeTree } from '../../NodeTree.ts';
-import { NodeTreeMixin } from '../../NodeTreeMixin.ts';
+import { Node } from '../../node/Node.ts';
+import { NodeMixin } from '../../node/NodeMixin.ts';
 import { Field } from '../Field.ts';
-import { NodeTreeInterface } from '../../NodeTreeInterface.ts';
+import { NodeInterface } from '../../node/NodeInterface.ts';
 
 
 /** Object describing fields in a schema. */
@@ -27,11 +27,10 @@ export type SchemaChainCtorParams = ObjectChainCtorParams<SchemaChainConfig> & {
     schema?: Schema;
 };
 
-class BoundSchemaChain extends ObjectChain<SchemaChainCtorParams> { }
-
+class BoundObjectChain extends ObjectChain<SchemaChainCtorParams> { }
 
 /** Field chain that validates an object against a nested schema. */
-class SchemaChain extends NodeTreeMixin<Field, typeof BoundSchemaChain>(BoundSchemaChain) {
+class SchemaChain extends NodeMixin<Field, typeof BoundObjectChain>(BoundObjectChain){
 
     /**
      * Creates a schema chain and converts schema entries to fields.
@@ -69,13 +68,14 @@ class SchemaChain extends NodeTreeMixin<Field, typeof BoundSchemaChain>(BoundSch
      * @param parentField The parent schema to add the processed fields to.
      * @param schema Raw schema object to transform into chain fields.
      */
-    private _constructSchemaFields(schema: Schema, parentField: NodeTreeInterface<Field> = this): void {
+    private _constructSchemaFields(schema: Schema, parentField: NodeInterface<Field> = this): void {
         for (const key of Object.keys(schema)) {
             const field = schema[key];
+
             if (Utils.isPlainObject(field)) {
-                const subSchemaFields = new NodeTree<Field>();
-                parentField.setChild(key, subSchemaFields);
-                this._constructSchemaFields(field, subSchemaFields);
+                const childFields = new Node<Field>();
+                parentField.setChild(key, childFields);
+                this._constructSchemaFields(field, childFields);
             }
             else {
                 const coercedField = this.config.fieldFactory.coerce(field);
@@ -99,7 +99,7 @@ class SchemaChain extends NodeTreeMixin<Field, typeof BoundSchemaChain>(BoundSch
         const clone = super.clone(args);
         const { schema } = args;
         if (schema) {
-            this._constructSchemaFields(clone, schema);
+            this._constructSchemaFields(schema, clone);
         }
         else {
             clone.children = Object.assign({}, this.children);//todo: get rid of this 

@@ -1,6 +1,6 @@
 'use strict';
 
-import { NodeTreeMixin } from "../NodeTreeMixin.ts";
+import { Node } from "../node/Node.ts";
 import { Path } from "../Path.ts";
 import { ErrorData, ValueTracker } from "./ValueTracker.ts";
 
@@ -11,7 +11,7 @@ export type FlattenedErrors = Record<string, ErrorData[]>;
  *
  * Child collections are included only when they contain errors.
  */
-class ErrorCollection extends NodeTreeMixin<ErrorCollection>(Object) {
+class ErrorCollection extends Node<ErrorCollection> {
     /** Errors attached directly to the corresponding tracker. */
     private _ownErrorData: ErrorData[];
 
@@ -37,7 +37,7 @@ class ErrorCollection extends NodeTreeMixin<ErrorCollection>(Object) {
         for (const key of Object.keys(children)) {
             const childError = new ErrorCollection(children[key]);
             if (childError._hasOwnErrors || Object.keys(childError.children).length > 0) {
-                this.addChild(key, childError);
+                this.setChild(key, childError);
                 hasChildErrors = true;
             }
         }
@@ -119,7 +119,7 @@ class ErrorCollection extends NodeTreeMixin<ErrorCollection>(Object) {
     private _gatherChildErrorMessages(errors: Record<string, string[]> = {}) {
         if (this._hasChildErrors) {
             for (const key of Object.keys(this.children)) {
-                this.children[key]._gatherErrorMessages(errors);
+                (this.children[key] as ErrorCollection)._gatherErrorMessages(errors);
             }
         }
         return errors;

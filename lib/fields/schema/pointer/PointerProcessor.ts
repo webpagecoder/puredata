@@ -1,7 +1,7 @@
 'use strict';
 
 import { DependencyGraph } from '../../../graph/DependencyGraph.ts';
-import { NodeTree } from '../../../NodeTree.ts';
+import { Node } from '../../../node/Node.ts';
 import { Path } from '../../../Path.ts';
 import { ValueTracker } from '../../../tracker/ValueTracker.ts';
 import { Processor, ProcessorCtorParams, State } from '../../Processor.ts';
@@ -11,7 +11,7 @@ import { PointerField } from './PointerField.ts';
 
 export type PointerProcessorCtorParams = ProcessorCtorParams<PointerField> & {
     absolutePath: Path;
-    parent: NodeTree<Processor>;
+    parent: Node<Processor>;
     processorPointerGraph: DependencyGraph;
 }
 
@@ -28,7 +28,7 @@ class BoundPointerProcessor extends Processor<PointerField> {
 class PointerProcessor extends BoundPointerProcessor {
 
     private _absolutePath: Path;
-    private _parent: NodeTree<Processor>;
+    private _parent: Node<Processor>;
     private _processorPointer: Processor | null;
 
     /** Creates a pointer processor for a pointer field. */
@@ -36,8 +36,7 @@ class PointerProcessor extends BoundPointerProcessor {
         super(args);
         const {
             absolutePath = new Path('/'),
-            parent,
-            processorPointerGraph
+            parent
         } = args
 
         this._absolutePath = absolutePath
@@ -46,19 +45,43 @@ class PointerProcessor extends BoundPointerProcessor {
         const { fieldPath } = this.field.config;
         const resolvedPath = absolutePath.parent().move(fieldPath);
 
-        if (fieldPath.isSelf) {
+        if (fieldPath.isSelf || resolvedPath.equals(this._absolutePath)) {
             throw new Error('At key ' + this._absolutePath + ' - a field reference cannot point to itself');
         }
+    }
 
-        if (resolvedPath.equals(this._absolutePath)) {
-            throw new Error('At key ' + this._absolutePath + ' - a field reference cannot point to itself');
+    private resolveProcessor(allowNested = false) {
+
+        let fieldPath = this.field.config.fieldPath;
+        const absolutePath = this._absolutePath.toNormalizedString();
+
+        let referencedNode: Processor = this;
+        while (referencedNode instanceof PointerProcessor) {
+            fieldPath = referencedNode.field.config.fieldPath;
+            if (
+                !allowNested &&
+                absolutePath.startsWith(referencedNode._absolutePath.parent().move(fieldPath).toNormalizedString())
+            ) {
+                throw new Error(
+                    'At key ' +
+                    this._absolutePath +
+                    ' - the following field reference creates a circular dependency: ' +
+                    fieldPath
+                );
+            }
+            referencedNode = referencedNode._parent.resolvePath(fieldPath) as Processor;
         }
 
-        // Add dependency to the schema graph
-        processorPointerGraph.addDependency(
-            processorPointerGraph.getOrCreateNode(this._absolutePath.toString()),
-            processorPointerGraph.getOrCreateNode(resolvedPath.toString())
-        );
+        if (!(referencedNode instanceof Processor)) {
+            throw new Error(
+                'At key ' +
+                this._absolutePath +
+                ' - unable to resolve referenced field path: ' +
+                fieldPath
+            );
+        }
+
+        return referencedNode;
     }
 
     /**
@@ -69,30 +92,7 @@ class PointerProcessor extends BoundPointerProcessor {
      * @throws {@link Error} If the target path is invalid or cannot be resolved.
      */
     public override compile(): Processor {
-        const { _absolutePath, _parent, field: { config: { fieldPath } } } = this;
-
-        const referencedNode = _parent.resolvePath(fieldPath);
-
-        if (referencedNode instanceof PointerProcessor) {
-            throw new Error(
-                'At key ' +
-                _absolutePath +
-                ' - a field reference cannot point to another field reference: ' +
-                fieldPath
-            );
-        }
-
-        if (!(referencedNode instanceof Processor)) {
-            throw new Error(
-                'At key ' +
-                _absolutePath +
-                ' - unable to resolve referenced field path: ' +
-                fieldPath
-            );
-        }
-
-        this._processorPointer = referencedNode;
-        return this;
+        return this.resolveProcessor();
     }
 
     public override process(tracker: ValueTracker, state: State): void {

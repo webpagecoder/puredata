@@ -55,8 +55,8 @@ describe('Path', () => {
             expect(new Path('/a').parent().toString()).toBe('/');
         });
 
-        it('addSegment appends with current delimiters', () => {
-            const path = new Path('a/b').addSegment('c');
+        it('appendSegment appends with current delimiters', () => {
+            const path = new Path('a/b').appendSegment('c');
 
             expect(path.toString()).toBe('a/b/c');
         });

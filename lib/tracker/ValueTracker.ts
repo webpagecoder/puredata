@@ -3,9 +3,9 @@
 import { Path } from '../Path.ts';
 import { Utils } from '../Utils.ts';
 import { Field } from '../fields/Field.ts';
-import { NodeTreeMixin } from '../NodeTreeMixin.ts';
+import { NodeMixin } from '../node/NodeMixin.ts';
 import { ErrorCollection } from './ErrorCollection.ts';
-import { NodeTree } from '../NodeTree.ts';
+import { Node } from '../node/Node.ts';
 
 /** Details for a validation error recorded by a value tracker. */
 export type ErrorData = {
@@ -28,9 +28,9 @@ export type ErrorData = {
 /**
  * Tracks a field's value, its place in a value tree, and validation errors.
  *
- * Child trackers represent nested values and are managed by {@link NodeTree}.
+ * Child trackers represent nested values and are managed by {@link Node}.
  */
-class ValueTracker extends NodeTree<ValueTracker> {
+class ValueTracker extends Node<ValueTracker> {
 
     /** Value supplied to this tracker before any child values are composed. */
     private _rawValue: unknown;
@@ -65,7 +65,7 @@ class ValueTracker extends NodeTree<ValueTracker> {
         this.nestDepth = 0;
         this.nestRoot = null;
         this.ownErrors = [];
-        this.path = new Path('/');
+        this._path = new Path('/');
         this.setValue(value);
     }
 
@@ -171,7 +171,7 @@ class ValueTracker extends NodeTree<ValueTracker> {
 
         const {
             field: { config: { label, errorMessages } },
-            path,
+            _path: path,
         } = this;
         let message = errorMessages.getText(errorKey) as string;
         if (args) {
@@ -186,7 +186,7 @@ class ValueTracker extends NodeTree<ValueTracker> {
             key: String(path.keys[path.keys.length - 1] || ''),
             label,
             message,
-            path: path.toString(),
+            path: path.toNormalizedString(),
             value: this._rawValue
         });
         return this;
@@ -242,7 +242,7 @@ class ValueTracker extends NodeTree<ValueTracker> {
         clone.field = this.field;
         clone.nestDepth = this.nestDepth;
         clone.nestRoot = this.nestRoot;
-        clone.path = this.path;
+        clone._path = this._path;
         clone.parent = this.parent;
 
         for (const key of Object.keys(this.children)) {
