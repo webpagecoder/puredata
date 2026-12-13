@@ -15,7 +15,7 @@ import { SchemaChain } from './SchemaChain.ts';
 import { Field } from '../Field.ts';
 import { Node } from '../../node/Node.ts';
 import { NodeMixin } from '../../node/NodeMixin.ts';
-import { NodeInterface } from '../../node/NodeInterface.ts';
+import { IS_NODE, NodeInterface } from '../../node/NodeInterface.ts';
 import { PointerField } from './pointer/PointerField.ts';
 
 /** Schema entries mapped to their compiled processors. */
@@ -67,7 +67,6 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
 
         const {
             field,
-            parent = null,
             dependencyGraph = new DependencyGraph()
         } = args;
 
@@ -82,17 +81,17 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
         // Create processor tree and any sub-schemas
         this._constructSchemaProcessors(this, field);
 
+        this._populateDependencyGraph();
+
         console.log();
     }
 
     private _constructSchemaProcessors(
         parentProcessor: NodeInterface<Processor>,
         parentField: NodeInterface<Field>,
-        // absolutePath: Path
     ): void {
 
-        const { _dependencyGraph, path } = this;
-        const parentNode = _dependencyGraph.getOrCreateNode(path.toNormalizedString());
+
         const { children } = parentField;
 
         for (const key of Object.keys(children)) {
@@ -113,7 +112,6 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
             if (childField) {
                 const childProcessor = childField.createProcessor({
                     field: childField,
-                    dependencyGraph: _dependencyGraph
                 })
                 childNode = parentProcessor.setChild(key, childProcessor);
 
@@ -125,11 +123,23 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
 
             }
 
+        }
+    }
+
+    private _populateDependencyGraph(processorTree: Node<Processor> = this): void {
+        const { children } = processorTree;
+        const { _dependencyGraph } = this;
+        const parentNode = _dependencyGraph.getOrCreateNode(processorTree.path.toNormalizedString());
+
+        for (const key of Object.keys(children)) {
+            const child = children[key];
             _dependencyGraph.addDependency(
                 parentNode,
-                _dependencyGraph.getOrCreateNode(childNode.path.toNormalizedString())
+                _dependencyGraph.getOrCreateNode(child.path.toNormalizedString())
             );
-
+            if((child as any)[IS_NODE] === true) {
+                this._populateDependencyGraph(child);
+            }
         }
     }
 

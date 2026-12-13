@@ -185,8 +185,9 @@ class Path {
 
     /** Formats this path with normalized `/`, `.`, and `..` delimiters. */
     //todo: update docs here
-    public toNormalizedString(addTerminatingSlash = true): string {
-        return this.toString({ self: '.', separator: '/', up: '..' }) + (addTerminatingSlash ? '/' : '');
+    public toNormalizedString(addTerminatingSeparator = true): string {
+        const pathStr = this.toString({ self: '.', separator: '/', up: '..' });
+        return this.keys.length > 0  && addTerminatingSeparator ? pathStr + this.delims.separator : pathStr;
     }
 
 }
