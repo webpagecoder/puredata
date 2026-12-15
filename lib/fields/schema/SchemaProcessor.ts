@@ -23,7 +23,7 @@ export type CompiledSchema<P = Processor> = Record<string, P>;
 
 /** Constructor options for a schema processor. */
 export type SchemaProcessorCtorParams = AnyProcessorCtorParams<SchemaChain> & {
-    absolutePath?: Path;
+    calculatedPath?: Path;
     parent?: Node<Processor> | null;
     processorPointerGraph?: DependencyGraph;
     dependencyGraph: DependencyGraph;
@@ -58,7 +58,9 @@ class BoundObjectProcessor extends ObjectProcessor<SchemaChain> { }
 class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(BoundObjectProcessor) {
 
     private _deferredEntities: Processor[];
-    private _dependencyGraph: DependencyGraph;
+
+    private _fieldGraph: DependencyGraph;
+    private _referenceGraph: DependencyGraph | null;
 
 
     /** Creates a schema processor and builds its child processor tree. */
@@ -67,7 +69,9 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
 
         const {
             field,
-            dependencyGraph = new DependencyGraph()
+            fieldGraph = new DependencyGraph(),
+            calculatedPath = new Path('/'),
+            referenceGraph = null
         } = args;
 
 
@@ -76,30 +80,59 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
         // processorTree.path = absolutePath;
 
         this._deferredEntities = [];
-        this._dependencyGraph = dependencyGraph;
+        this._fieldGraph = fieldGraph;
+        this._referenceGraph = referenceGraph;
+
+
 
         // Create processor tree and any sub-schemas
-        this._constructSchemaProcessors(this, field);
+        this._pointerFields = [];
+        this._referenceFields = [];
+        this._constructSchemaProcessors(this, field, calculatedPath);
 
-        this._populateDependencyGraph();
+
+
 
         console.log();
     }
 
+
+    /*
+    create reg processors
+    create graph dependency for fields and for their refs (if any)
+    save all pointer fields and their container/key to go through later, save as:
+    parent container, key
+    set boolean if any reference vars exist
+    
+    after, calculate fileld pointers if any and put in their spots
+    
+    if there are refs, build reference dependeny graph
+    
+    then
+    */
     private _constructSchemaProcessors(
         parentProcessor: NodeInterface<Processor>,
         parentField: NodeInterface<Field>,
+        calculatedPath: Path
     ): void {
 
 
         const { children } = parentField;
+        const { _fieldGraph } = this;
+
+        // Construct parent node for default dependency graph
+        const parentNode = _fieldGraph.getOrCreateNode(calculatedPath.toNormalizedString());
 
         for (const key of Object.keys(children)) {
+
+            //  Add dependency for this child to the graph
+            _fieldGraph.addDependency(
+                parentNode,
+                _fieldGraph.getOrCreateNode(calculatedPath.appendSegment(key).toNormalizedString())
+            );
+
+            // Grab the child field if it exists, and create a processor for it
             const node = children[key];
-
-
-
-
             let childField;
             if (node instanceof SchemaChain) {
                 childField = node;
@@ -108,40 +141,64 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
                 childField = node.innerData;
             }
 
-            let childNode;
             if (childField) {
+                // We have a field that needs processing
+
+                // Check for any pointer fields and save them for later processing
+                if (childField instanceof PointerField) {
+                    this._pointerFields.push({
+                        parent: parentProcessor,
+                        key: key
+                    });
+                }
+
+                // Store ref fields
+                const refFields = this._getReferencesWithinField(childField);
+                if(refFields.size > 0) {
+                    this._referenceFields.push({
+                        parent: parentProcessor,
+                        key: key,
+                        references: refFields
+                    });
+                }
+
                 const childProcessor = childField.createProcessor({
                     field: childField,
+                    calculatedPath: calculatedPath.appendSegment(key),
                 })
-                childNode = parentProcessor.setChild(key, childProcessor);
+                parentProcessor.setChild(key, childProcessor);
 
             }
             else {
+                // If its not a field, it must be a sub-schema, so we need to create a new processor for it and recurse
                 const subSchema = new Node<Processor>();
-                childNode = parentProcessor.setChild(key, subSchema);
-                this._constructSchemaProcessors(subSchema, node);
+                parentProcessor.setChild(key, subSchema);
+                this._constructSchemaProcessors(subSchema, node, calculatedPath.appendSegment(key));
 
             }
 
         }
     }
 
-    private _populateDependencyGraph(processorTree: Node<Processor> = this): void {
-        const { children } = processorTree;
-        const { _dependencyGraph } = this;
-        const parentNode = _dependencyGraph.getOrCreateNode(processorTree.path.toNormalizedString());
 
-        for (const key of Object.keys(children)) {
-            const child = children[key];
-            _dependencyGraph.addDependency(
-                parentNode,
-                _dependencyGraph.getOrCreateNode(child.path.toNormalizedString())
-            );
-            if((child as any)[IS_NODE] === true) {
-                this._populateDependencyGraph(child);
-            }
-        }
-    }
+    //_fieldContainsReferences
+
+    // private _populateDependencyGraph(processorTree: Node<Processor> = this): void {
+    //     const { children } = processorTree;
+    //     const { _fieldGraph: _dependencyGraph } = this;
+    //     const parentNode = _dependencyGraph.getOrCreateNode(processorTree.path.toNormalizedString());
+
+    //     for (const key of Object.keys(children)) {
+    //         const child = children[key];
+    //         _dependencyGraph.addDependency(
+    //             parentNode,
+    //             _dependencyGraph.getOrCreateNode(child.path.toNormalizedString())
+    //         );
+    //         if ((child as any)[IS_NODE] === true) {
+    //             this._populateDependencyGraph(child);
+    //         }
+    //     }
+    // }
 
     /**
      * Compiles child processors and registers deferred conditions and references.
@@ -175,6 +232,7 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
     private _compileChildProcessors(
         processorTree: Node<Processor>,
         context: SchemaCompilationContext,
+        calculatedPath: Path,
         deferredEntities: DeferredEntities
     ): void {
 
@@ -216,7 +274,7 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
                         processors.push(finalProcessor);
                         finalProcessor.defer();
 
-                        const { _dependencyGraph } = this;
+                        const { _fieldGraph: _dependencyGraph } = this;
                         const consumerNode = _dependencyGraph.getOrCreateNode(childAbsolutePath.toNormalizedString());
 
                         consumerNode.callback = ((context): boolean => {
@@ -258,10 +316,27 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
         }
     }
 
-    /** Finds reference fields used by a processor and its pipeline. */
-    private _getReferencesWithinProcessor(processor: Processor): Set<ReferenceField> {
-        const { field } = processor;
+    private _fieldContainsReferences(field: Field) {
+        if (field instanceof ReferenceField || field.config.defaultValue instanceof ReferenceField) {
+            return true;
+        }
+        if (field instanceof AnyChain) {
+            for (const { argsOrCallback } of field.pipeline) {
+                const argsArray = typeof argsOrCallback === 'function' ? argsOrCallback.call(field) : argsOrCallback;
+                if (argsArray) {
+                    for (const arg of argsArray) {
+                        if (arg instanceof ReferenceField) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
 
+    /** Finds reference fields used by a processor and its pipeline. */
+    private _getReferencesWithinField(field: Field): Set<ReferenceField> {
         if (field instanceof ReferenceField) {
             // If the field itself is a reference, we don't need to check its pipeline, just return it
             return new Set([field]);
@@ -275,21 +350,57 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
             referenceSet.add(defaultValue);
         }
 
-        if (processor instanceof AnyProcessor) {
-            // We have a chained processor, so we need to check its pipeline for references
-            for (const { argsOrCallback } of (field as AnyChain).pipeline) {
-                if (argsOrCallback) {
-                    for (const arg of (processor as AnyProcessor).resolveStepArgs(argsOrCallback)) {
-                        if (arg instanceof ReferenceField) {
-                            // If the argument is a reference, we need to include it in the references set
-                            referenceSet.add(arg);
-                        }
+        if (field instanceof AnyChain) {
+            // We have a chained field, so we need to check its pipeline for references
+            for (const { argsOrCallback } of field.pipeline) {
+                const argsArray = typeof argsOrCallback === 'function'
+                    ? argsOrCallback.call(field)
+                    : (argsOrCallback || []);
+
+                for (const arg of argsArray) {
+                    if (arg instanceof ReferenceField) {
+                        // If the argument is a reference, we need to include it in the references set
+                        referenceSet.add(arg);
                     }
                 }
             }
         }
         return referenceSet;
     }
+
+
+
+    // private _getReferencesWithinProcessor(processor: Processor): Set<ReferenceField> {
+    //     const { field } = processor;
+
+    //     if (field instanceof ReferenceField) {
+    //         // If the field itself is a reference, we don't need to check its pipeline, just return it
+    //         return new Set([field]);
+    //     }
+
+    //     const referenceSet = new Set<ReferenceField>();
+
+    //     const { defaultValue } = field.config;
+    //     if (defaultValue instanceof ReferenceField) {
+    //         // If the default value is a reference, we need to include it in the references set
+    //         referenceSet.add(defaultValue);
+    //     }
+
+    //     if (processor instanceof AnyProcessor) {
+    //         // We have a chained processor, so we need to check its pipeline for references
+    //         for (const { argsOrCallback } of (field as AnyChain).pipeline) {
+    //             if (argsOrCallback) {
+    //                 for (const arg of (processor as AnyProcessor).resolveStepArgs(argsOrCallback)) {
+    //                     if (arg instanceof ReferenceField) {
+    //                         // If the argument is a reference, we need to include it in the references set
+    //                         referenceSet.add(arg);
+    //                     }
+    //                 }
+    //             }
+    //         }
+    //     }
+    //     return referenceSet;
+    // }
 
     private _stripExtraKeys(processorTree: Node<Processor>, value: unknown): unknown {
         if (!Utils.isPlainObject(value)) {
@@ -391,7 +502,7 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
         this._processTree(this, tracker, deferredTrackers);
 
         // todo: use result here for failFast
-        const result = this._dependencyGraph.execute({
+        const result = this._fieldGraph.execute({
             // deferredEntities,
             rootTracker: tracker,
             failFast
