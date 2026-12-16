@@ -11,7 +11,7 @@ import { GlobalConfig } from '../GlobalConfig.ts';
 
 
 /** Shared configuration options for field definitions. */
-export type FieldConfig = {
+export type FieldConfig = Record<string, unknown> & {
     autoConvert: GlobalConfig['general']['autoConvert'];
     defaultValue: unknown;
     errorMessages: Translation;

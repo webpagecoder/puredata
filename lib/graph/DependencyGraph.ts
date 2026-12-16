@@ -90,7 +90,7 @@ class DependencyGraph {
         this._cachedExecutionOrder = null;
     }
 
-    public checkForCycles(): boolean {
+    public isCircular(): boolean {
         const visited = new Set<GraphNode>();
         const stack = new Set<GraphNode>();
         for (const [, node] of this._nodes) {
@@ -141,7 +141,7 @@ class DependencyGraph {
     public execute(context: DependencyGraphContext = {}): boolean {
 
         if (!this._cachedExecutionOrder) {
-            if (this.checkForCycles()) {
+            if (this.isCircular()) {
                 throw new Error('Cannot execute graph - it contains cycles');
             }
 

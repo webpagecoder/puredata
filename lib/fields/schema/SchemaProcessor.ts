@@ -23,7 +23,7 @@ export type CompiledSchema<P = Processor> = Record<string, P>;
 
 /** Constructor options for a schema processor. */
 export type SchemaProcessorCtorParams = AnyProcessorCtorParams<SchemaChain> & {
-    calculatedPath?: Path;
+    path?: Path;
     parent?: Node<Processor> | null;
     processorPointerGraph?: DependencyGraph;
     dependencyGraph: DependencyGraph;
@@ -59,7 +59,7 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
 
     private _deferredEntities: Processor[];
 
-    private _fieldGraph: DependencyGraph;
+
     private _referenceGraph: DependencyGraph | null;
 
 
@@ -67,11 +67,16 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
     constructor(args: SchemaProcessorCtorParams) {
         super(args);
 
-        const {
+        let {
             field,
-            fieldGraph = new DependencyGraph(),
-            calculatedPath = new Path('/'),
-            referenceGraph = null
+            fieldGraph = null,
+            pointerFields = null,
+
+
+
+            referenceGraph = null,
+
+
         } = args;
 
 
@@ -80,22 +85,96 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
         // processorTree.path = absolutePath;
 
         this._deferredEntities = [];
-        this._fieldGraph = fieldGraph;
+
         this._referenceGraph = referenceGraph;
 
+        const isRoot = pointerFields === null;
+        pointerFields = pointerFields || [];
+
+        // Create processor tree and grab any pointer fields for later processing
+        this._constructSchemaProcessors({
+            destinationNode: this,
+            sourceNode: field,
+            pointerFields
+        });
+
+        if (isRoot) {
+            // resolve field pointers
+            const fieldGraph = new DependencyGraph();
+            if (pointerFields.length > 0) {
+
+                this._populateDependencyGraph(fieldGraph);
+
+                for (const { destinationNode, sourceNode, key } of pointerFields) {
+
+                    fieldGraph.addDependency(
+                        fieldGraph.getOrCreateNode(sourceNode.path.toNormalizedString()),
+                        fieldGraph.getOrCreateNode(sourceNode.path.appendSegment(key).toNormalizedString())
+                    );
+
+                    const pointerNode = sourceNode.resolvePath(sourceNode.children[key].innerData.config.fieldPath);
+                    if (!pointerNode) {
+                        throw new Error(
+                            'At key ' + sourceNode.path.toNormalizedString() +
+                            ' - unable to resolve referenced field path: ' + pointerNode.path.toNormalizedString()
+                        );
+                    }
+
+                    fieldGraph.addDependency(
+                        fieldGraph.getOrCreateNode(sourceNode.path.appendSegment(key).toNormalizedString()),
+                        fieldGraph.getOrCreateNode(pointerNode.path.toNormalizedString())
+                    );
+
+                    if(fieldGraph.isCircular()) {
+                        throw new Error(
+                            'Field pointer is circular at key: ' + sourceNode.path.appendSegment(key).toNormalizedString()
+                        );
+                    }
+
+                    // parentNode.setChild(childKey, childNode);
+                    // if (!fieldGraph.isCircular()) {
+                    //     throw new Error('Field pointer is circular at key: ' + parent.path.normalizedString())
+                    // }
 
 
-        // Create processor tree and any sub-schemas
-        this._pointerFields = [];
-        this._referenceFields = [];
-        this._constructSchemaProcessors(this, field, calculatedPath);
+                }
+            }
+
+            console.log();
+        }
 
 
 
 
-        console.log();
     }
 
+    private _populateDependencyGraph(graph: DependencyGraph, parentNode: Node<Processor> = this): void {
+
+        const { children } = parentNode;
+        const parentGraphNode = graph.getOrCreateNode(parentNode.path.toNormalizedString());
+
+        for (const key of Object.keys(children)) {
+            const child = children[key];
+            graph.addDependency(
+                parentGraphNode,
+                graph.getOrCreateNode(child.path.toNormalizedString())
+            );
+            if (!child.isLeaf) {
+                this._populateDependencyGraph(graph, child);
+            }
+        }
+    }
+
+    // private _populateReferenceGraph(processorTree: Node<Processor> = this): void {
+    //     const { children } = processorTree;
+    //     const { _referenceGraph: referenceGraph } = this;
+    //     const parentNode = referenceGraph.getOrCreateNode(processorTree.path.toNormalizedString());
+
+    //     for (const child of children) {
+    //         const childNode = referenceGraph.getOrCreateNode(child.path.toNormalizedString());
+    //         referenceGraph.addDependency(parentNode, childNode);
+    //     }
+    // }
 
     /*
     create reg processors
@@ -109,36 +188,31 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
     if there are refs, build reference dependeny graph
     
     then
+
+    construct processors that are not pointerfields
+    build the pointerfield dependency tree at same time
+    save parent/key of all pointer fields encountered to process after this function
     */
     private _constructSchemaProcessors(
-        parentProcessor: NodeInterface<Processor>,
-        parentField: NodeInterface<Field>,
-        calculatedPath: Path
+        args: {
+            destinationNode: NodeInterface<Processor>,
+            sourceNode: NodeInterface<Field>,
+            pointerFields: Array<{ destinationNode: NodeInterface<Processor>; sourceNode: NodeInterface<Field>; key: string; pointerPath: Path }>
+        }
     ): void {
 
-
-        const { children } = parentField;
-        const { _fieldGraph } = this;
-
-        // Construct parent node for default dependency graph
-        const parentNode = _fieldGraph.getOrCreateNode(calculatedPath.toNormalizedString());
+        const { destinationNode, sourceNode, pointerFields = [] } = args;
+        const { children } = sourceNode;
 
         for (const key of Object.keys(children)) {
-
-            //  Add dependency for this child to the graph
-            _fieldGraph.addDependency(
-                parentNode,
-                _fieldGraph.getOrCreateNode(calculatedPath.appendSegment(key).toNormalizedString())
-            );
-
-            // Grab the child field if it exists, and create a processor for it
-            const node = children[key];
+            const childNode = children[key];
             let childField;
-            if (node instanceof SchemaChain) {
-                childField = node;
+
+            if (childNode instanceof SchemaChain) {
+                childField = childNode;
             }
-            else if (node.innerData instanceof Field) {
-                childField = node.innerData;
+            else if (childNode.innerData instanceof Field) {
+                childField = childNode.innerData;
             }
 
             if (childField) {
@@ -146,34 +220,30 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
 
                 // Check for any pointer fields and save them for later processing
                 if (childField instanceof PointerField) {
-                    this._pointerFields.push({
-                        parent: parentProcessor,
-                        key: key
+                    pointerFields.push({
+                        destinationNode,
+                        sourceNode,
+                        key
                     });
                 }
-
-                // Store ref fields
-                const refFields = this._getReferencesWithinField(childField);
-                if(refFields.size > 0) {
-                    this._referenceFields.push({
-                        parent: parentProcessor,
-                        key: key,
-                        references: refFields
-                    });
+                else {
+                    const childProcessor = childField.createProcessor({
+                        field: childField,
+                        pointerFields
+                    })
+                    destinationNode.setChild(key, childProcessor);
                 }
-
-                const childProcessor = childField.createProcessor({
-                    field: childField,
-                    calculatedPath: calculatedPath.appendSegment(key),
-                })
-                parentProcessor.setChild(key, childProcessor);
 
             }
             else {
                 // If its not a field, it must be a sub-schema, so we need to create a new processor for it and recurse
                 const subSchema = new Node<Processor>();
-                parentProcessor.setChild(key, subSchema);
-                this._constructSchemaProcessors(subSchema, node, calculatedPath.appendSegment(key));
+                destinationNode.setChild(key, subSchema);
+                this._constructSchemaProcessors({
+                    destinationNode: subSchema,
+                    sourceNode: childNode,
+                    pointerFields
+                });
 
             }
 
@@ -181,24 +251,103 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
     }
 
 
-    //_fieldContainsReferences
 
-    // private _populateDependencyGraph(processorTree: Node<Processor> = this): void {
-    //     const { children } = processorTree;
-    //     const { _fieldGraph: _dependencyGraph } = this;
-    //     const parentNode = _dependencyGraph.getOrCreateNode(processorTree.path.toNormalizedString());
 
-    //     for (const key of Object.keys(children)) {
-    //         const child = children[key];
-    //         _dependencyGraph.addDependency(
-    //             parentNode,
-    //             _dependencyGraph.getOrCreateNode(child.path.toNormalizedString())
-    //         );
-    //         if ((child as any)[IS_NODE] === true) {
-    //             this._populateDependencyGraph(child);
+
+
+
+    //  private _constructSchemaProcessors(
+    //         args: {
+    //             destinationNode: NodeInterface<Processor>,
+    //             sourceNode: NodeInterface<Field>,
+    //             path: Path,
+    //             fieldGraph: DependencyGraph,
+    //             pointerFields: Array<{ parentNode: NodeInterface<Processor>; childKey: string }>
+    //         }
+    //     ): void {
+
+    //         const { destinationNode, sourceNode, path, fieldGraph, pointerFields } = args;
+
+    //         const { children } = sourceNode;
+
+    //         // Construct parent node for default dependency graph
+    //         const parentDependencyNode = fieldGraph.getOrCreateNode(path.toNormalizedString());
+
+    //         for (const key of Object.keys(children)) {
+
+    //             const childPath = path.appendSegment(key);
+    //             const childDependencyNode = fieldGraph.getOrCreateNode(childPath.toNormalizedString());
+    //             fieldGraph.addDependency(parentDependencyNode, childDependencyNode);
+
+
+    //             const childNode = children[key];
+    //             let childField;
+    //             if (childNode instanceof SchemaChain) {
+    //                 childField = childNode;
+    //             }
+    //             else if (childNode.innerData instanceof Field) {
+    //                 childField = childNode.innerData;
+    //             }
+
+    //             if (childField) {
+    //                 // We have a field that needs processing
+
+    //                 // Check for any pointer fields and save them for later processing
+    //                 if (childField instanceof PointerField) {
+    //                     const pointerPath = childPath.parent().move(childField.config.fieldPath);
+    //                     fieldGraph.addDependency(
+    //                         childDependencyNode,
+    //                         fieldGraph.getOrCreateNode(pointerPath.toNormalizedString())
+    //                     );
+
+    //                     if (fieldGraph.isCircular()) {
+    //                         throw new Error('Field pointer is circular at path: ' + childPath.toNormalizedString());
+    //                     }
+    //                     pointerFields.push({
+    //                         destinationNode,
+    //                         sourceNode,
+    //                         key,
+    //                         pointerPath
+    //                     });
+    //                 }
+    //                 else {
+    //                     const childProcessor = childField.createProcessor({
+    //                         field: childField,
+    //                         path: childPath,
+    //                         fieldGraph,
+    //                         pointerFields
+    //                     })
+    //                     destinationNode.setChild(key, childProcessor);
+    //                 }
+
+
+
+    //             }
+    //             else {
+    //                 // If its not a field, it must be a sub-schema, so we need to create a new processor for it and recurse
+    //                 const subSchema = new Node<Processor>();
+    //                 destinationNode.setChild(key, subSchema);
+    //                 this._constructSchemaProcessors({
+    //                     destinationNode: subSchema,
+    //                     sourceNode: childNode,
+    //                     path: path.appendSegment(key),
+    //                     fieldGraph,
+    //                     pointerFields
+    //                 });
+
+    //             }
+
     //         }
     //     }
-    // }
+
+
+
+
+
+
+    //_fieldContainsReferences
+
+
 
     /**
      * Compiles child processors and registers deferred conditions and references.
@@ -232,10 +381,10 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
     private _compileChildProcessors(
         processorTree: Node<Processor>,
         context: SchemaCompilationContext,
-        calculatedPath: Path,
+        path: Path,
         deferredEntities: DeferredEntities
     ): void {
-
+        return;
         const {
             absolutePath = new Path('/')
         } = context;
@@ -365,6 +514,15 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
                 }
             }
         }
+
+        // Check field config for any other properties that might be ReferenceFields
+        for (const key of Object.keys(field.config)) {
+            const value = field.config[key];
+            if (value instanceof ReferenceField) {
+                referenceSet.add(value);
+            }
+        }
+
         return referenceSet;
     }
 
