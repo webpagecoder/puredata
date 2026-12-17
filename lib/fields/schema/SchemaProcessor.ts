@@ -53,6 +53,8 @@ export type DeferredEntities = {
     nests: PointerProcessor[]
 }
 
+export type PointerFieldCollection = Array<{ destinationNode: NodeInterface<Field>; key: string }>;
+
 class BoundObjectProcessor extends ObjectProcessor<SchemaChain> { }
 
 /** Compiles and runs processors for a nested schema, references, and conditions. */
@@ -71,8 +73,6 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
         let {
             field,
             fieldGraph = null,
-            pointerFields = null,
-
 
 
             referenceGraph = null,
@@ -81,102 +81,102 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
         } = args;
 
 
-        // const processorTree = new Node<Processor>();
-        // processorTree.parent = parent;
-        // processorTree.path = absolutePath;
-
         this._deferredEntities = [];
 
         this._referenceGraph = referenceGraph;
 
-        const isRoot = pointerFields === null;
-        pointerFields = pointerFields || [];
+        const fieldTree = this._buildResolvedFieldTree();
+        console.log();
+
+    }
+
+
+
+    private _buildResolvedFieldTree() {
 
         // Create processor tree and grab any pointer fields for later processing
 
         const schemaFields = new Node<Field>();
-        this._resolveSchemaFields({
+        const pointerFields: PointerFieldCollection = [];
+
+        this._collectSchemaFieldsAndPointers({
             destinationNode: schemaFields,
-            sourceSchema: field.config.schema,
+            sourceSchema: this.field.config.schema,
             pointerFields
         });
 
-        // this._constructSchemaProcessors({
-        //     destinationNode: this,
-        //     sourceNode: field,
-        //     pointerFields
-        // });
-
-        if (isRoot) {
-            // resolve field pointers
-            const fieldGraph = new DependencyGraph();
-            if (pointerFields.length > 0) {
-
-                this._populateDependencyGraph(fieldGraph, schemaFields);
-
-                for (const { destinationNode, sourceSchema, key } of pointerFields) {
-
-                    const childPath = destinationNode.path.appendSegment(key).toNormalizedString();
-
-                    let pointerNode = destinationNode.resolvePath(destinationNode.children[key].innerData.config.fieldPath);
-                    while (pointerNode && pointerNode.innerData instanceof PointerField) {
-                        const nextPointerNode = pointerNode.resolvePath(pointerNode.innerData.config.fieldPath);
-                        if (!nextPointerNode) {
-                            pointerNode = null;
-                            break;
-                        }
-                        pointerNode = nextPointerNode;
-                    }
-
-                    if (!pointerNode) {
-                        throw new Error(
-                            'At key ' + childPath + ' - unable to resolve referenced field path: ' +
-                            destinationNode.children[key].innerData.config.fieldPath.toNormalizedString()
-                        );
-                    }
-
-                    const pointerPath = pointerNode.path.toNormalizedString();
-
-                    fieldGraph.addDependency(
-                        fieldGraph.getOrCreateNode(childPath),
-                        fieldGraph.getOrCreateNode(pointerPath)
-                    );
-
-                    if (fieldGraph.isCircular()) {
-                        throw new Error('Field pointer is circular at key: ' + childPath);
-                    }
-
-                    const pointerField = pointerNode.innerData || pointerNode;
-                    if (!pointerField || !(pointerField instanceof Field) || pointerField instanceof ConditionalField) {
-                        throw new Error(
-                            'At key ' + childPath + ' - unable to resolve referenced field path: ' +
-                            destinationNode.children[key].innerData.config.fieldPath.toNormalizedString()
-                        );
-                    }
-
-                    destinationNode.setChild(key, pointerField.clone());
-                    // parentNode.setChild(childKey, childNode);
-                    // if (!fieldGraph.isCircular()) {
-                    //     throw new Error('Field pointer is circular at key: ' + parent.path.normalizedString())
-                    // }
-
-
-                }
-            }
-
-            console.log();
+        if (pointerFields.length === 0) {
+            // If not pointer fields, return right away, no need to build dependency graph
+            return schemaFields;
         }
 
 
+        const fieldGraph = this._createDependencyGraph(schemaFields);
 
+        for (const { destinationNode, key } of pointerFields) {
 
+            const childPath = destinationNode.path.appendSegment(key).toNormalizedString();
+
+            let pointerNode = destinationNode.resolvePath(destinationNode.children[key].innerData.config.fieldPath);
+            const originalPointer = pointerNode;
+            while (pointerNode && pointerNode.innerData instanceof PointerField) {
+                const nextPointerNode = pointerNode.resolvePath(pointerNode.innerData.config.fieldPath);
+                if (!nextPointerNode) {
+                    pointerNode = null;
+                    break;
+                }
+                else if (originalPointer === nextPointerNode) {
+                    throw new Error('Field pointer is circular at key: ' + childPath);
+                }
+                pointerNode = nextPointerNode;
+            }
+
+            if (!pointerNode) {
+                throw new Error(
+                    'At key ' + childPath + ' - unable to resolve referenced field path: ' +
+                    destinationNode.children[key].innerData.config.fieldPath.toNormalizedString()
+                );
+            }
+
+            const pointerPath = pointerNode.path.toNormalizedString();
+
+            fieldGraph.addDependency(
+                fieldGraph.getOrCreateNode(childPath),
+                fieldGraph.getOrCreateNode(pointerPath)
+            );
+
+            if (fieldGraph.isCircular()) {
+                throw new Error('Field pointer is circular at key: ' + childPath);
+            }
+
+            const pointerField = pointerNode.innerData || pointerNode;
+            if (!pointerField || !(pointerField instanceof Field) || pointerField instanceof ConditionalField) {
+                throw new Error(
+                    'At key ' + childPath + ' - unable to resolve referenced field path: ' +
+                    destinationNode.children[key].innerData.config.fieldPath.toNormalizedString()
+                );
+            }
+
+            const destinationNodeChild = destinationNode.setChild(key, pointerField);
+            if (pointerField instanceof SchemaChain) {
+                this._collectSchemaFieldsAndPointers({
+                    destinationNode: destinationNodeChild,
+                    sourceSchema: pointerField.config.schema,
+                    pointerFields
+                });
+            }
+
+        }
+
+        return schemaFields;
     }
 
-    private _resolveSchemaFields(
+
+    private _collectSchemaFieldsAndPointers(
         args: {
             destinationNode: NodeInterface<Field>,
             sourceSchema: Schema,
-            pointerFields: Array<{ destinationNode: NodeInterface<Field>; sourceNode: NodeInterface<Field>; key: string; pointerPath: Path }>
+            pointerFields: PointerFieldCollection
         }
     ): void {
 
@@ -187,14 +187,14 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
             const childField = sourceSchema[key];
 
             if (Utils.isPlainObject(childField)) {
-                this._resolveSchemaFields({
+                this._collectSchemaFieldsAndPointers({
                     destinationNode: destinationNode.setChild(key, new Node<Field>()),
                     sourceSchema: childField,
                     pointerFields
                 });
             }
             else if (childField instanceof SchemaChain) {
-                this._resolveSchemaFields({
+                this._collectSchemaFieldsAndPointers({
                     destinationNode: destinationNode.setChild(key, childField),
                     sourceSchema: childField.config.schema,
                     pointerFields
@@ -205,7 +205,6 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
                 if (childField instanceof PointerField) {
                     pointerFields.push({
                         destinationNode,
-                        sourceSchema,
                         key
                     });
                 }
@@ -215,7 +214,9 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
     }
 
 
-    private _populateDependencyGraph(graph: DependencyGraph, parentNode: Node<Processor> = this): void {
+
+
+    private _createDependencyGraph(parentNode: NodeInterface, graph: DependencyGraph = new DependencyGraph()) {
 
         const { children } = parentNode;
         const parentGraphNode = graph.getOrCreateNode(parentNode.path.toNormalizedString());
@@ -227,9 +228,10 @@ class SchemaProcessor extends NodeMixin<Processor, typeof BoundObjectProcessor>(
                 graph.getOrCreateNode(childNode.path.toNormalizedString())
             );
             if (!childNode.isLeaf) {
-                this._populateDependencyGraph(graph, childNode);
+                this._createDependencyGraph(childNode, graph);
             }
         }
+        return graph;
     }
 
 
