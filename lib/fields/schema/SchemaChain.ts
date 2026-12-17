@@ -27,10 +27,10 @@ export type SchemaChainCtorParams = ObjectChainCtorParams<SchemaChainConfig> & {
     schema?: Schema;
 };
 
-class BoundObjectChain extends ObjectChain<SchemaChainCtorParams> { }
+// class BoundObjectChain extends ObjectChain<SchemaChainCtorParams> { }
 
 /** Field chain that validates an object against a nested schema. */
-class SchemaChain extends NodeMixin<Field, typeof BoundObjectChain>(BoundObjectChain){
+class SchemaChain extends ObjectChain<SchemaChainCtorParams>{
 
     /**
      * Creates a schema chain and converts schema entries to fields.
@@ -58,31 +58,31 @@ class SchemaChain extends NodeMixin<Field, typeof BoundObjectChain>(BoundObjectC
         config.failFast = failFast;
         config.fieldFactory = fieldFactory;
         config.stripExtraKeys = stripExtraKeys;
-        this._constructSchemaFields(schema);
+        config.schema = schema;
     }
 
 
-    /**
-     * Converts each schema entry into a field or nested schema chain.
-     *
-     * @param parentField The parent schema to add the processed fields to.
-     * @param schema Raw schema object to transform into chain fields.
-     */
-    private _constructSchemaFields(schema: Schema, parentField: NodeInterface<Field> = this): void {
-        for (const key of Object.keys(schema)) {
-            const field = schema[key];
+    // /**
+    //  * Converts each schema entry into a field or nested schema chain.
+    //  *
+    //  * @param parentField The parent schema to add the processed fields to.
+    //  * @param schema Raw schema object to transform into chain fields.
+    //  */
+    // private _constructSchemaFields(schema: Schema, parentField: NodeInterface<Field> = this): void {
+    //     for (const key of Object.keys(schema)) {
+    //         const field = schema[key];
 
-            if (Utils.isPlainObject(field)) {
-                const childFields = new Node<Field>();
-                parentField.setChild(key, childFields);
-                this._constructSchemaFields(field, childFields);
-            }
-            else {
-                const coercedField = this.config.fieldFactory.coerce(field);
-                parentField.setChild(key, coercedField);
-            }
-        }
-    }
+    //         if (Utils.isPlainObject(field)) {
+    //             const childFields = new Node<Field>();
+    //             parentField.setChild(key, childFields);
+    //             this._constructSchemaFields(field, childFields);
+    //         }
+    //         else {
+    //             const coercedField = this.config.fieldFactory.coerce(field);
+    //             parentField.setChild(key, coercedField);
+    //         }
+    //     }
+    // }
 
 
     // ========================================
@@ -98,12 +98,12 @@ class SchemaChain extends NodeMixin<Field, typeof BoundObjectChain>(BoundObjectC
     public override clone(args: Partial<SchemaChainCtorParams> = {}): this {
         const clone = super.clone(args);
         const { schema } = args;
-        if (schema) {
-            this._constructSchemaFields(schema, clone);
-        }
-        else {
-            clone.children = Object.assign({}, this.children);//todo: get rid of this 
-        }
+        // if (schema) {
+        //     clone.children = 
+        // }
+        // else {
+        //     clone.children = Object.assign({}, this.children);//todo: get rid of this 
+        // }
         return clone;
     }
 
